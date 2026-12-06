@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Suppliers</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html" class="active">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Suppliers</h2>
+          <p>Manage your contacts and vendor information.</p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <input id="supName" placeholder="Supplier Name">
+        <input id="supPhone" placeholder="Phone Number">
+        <input id="supEmail" placeholder="Email Address">
+        <input id="supProduct" placeholder="Supplies (e.g. Sugar, Milk)">
+        <button class="btn" id="addBtn" style="flex: 0 0 auto;">Add Supplier</button>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Phone</th><th>Email</th><th>Supplies</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="supRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, addDoc, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      shopId = data.shopId;
+      await render();
+    });
+
+    async function render() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/suppliers`));
+      const tbody = document.getElementById("supRows");
+      tbody.innerHTML = "";
+      
+      if (snap.empty) {
+        tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No suppliers added yet.</td></tr>";
+        return;
+      }
+
+      snap.forEach(d => {
+        const s = d.data();
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td style="font-weight: 500;">${s.name}</td>
+          <td>${s.phone || '-'}</td>
+          <td>${s.email || '-'}</td>
+          <td>${s.product || '-'}</td>
+          <td>
+            <button class="btn btn-sm btn-danger del" data-id="${d.id}">Delete</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll(".del").forEach(b =>
+        b.addEventListener("click", async () => {
+          if (!confirm("Are you sure you want to delete this supplier?")) return;
+          await deleteDoc(doc(db, `shops/${shopId}/suppliers/${b.dataset.id}`));
+          await render();
+        })
+      );
+    }
+
+    document.getElementById("addBtn").addEventListener("click", async () => {
+      const name = document.getElementById("supName").value.trim();
+      const phone = document.getElementById("supPhone").value.trim();
+      const email = document.getElementById("supEmail").value.trim();
+      const product = document.getElementById("supProduct").value.trim();
+      
+      if (!name) return alert("Supplier Name is required");
+      
+      await addDoc(collection(db, `shops/${shopId}/suppliers`), { 
+        name, phone, email, product, createdAt: new Date() 
+      });
+      
+      ["supName","supPhone","supEmail","supProduct"].forEach(id => document.getElementById(id).value = "");
+      await render();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

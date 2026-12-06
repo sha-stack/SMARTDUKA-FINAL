@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Shop Details</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="admin.html" class="active">All Shops</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <a href="admin.html" style="color: var(--primary); font-weight: 600; font-size: 0.9rem; display: inline-block; margin-bottom: 12px;">&larr; Back to All Shops</a>
+          <h2 id="shopName">Loading Shop...</h2>
+          <p>Detailed performance metrics for this location.</p>
+        </div>
+      </div>
+      
+      <div class="overview">
+        <div class="card"><h3>Total Sales</h3><p id="sTotalSales">KSh 0</p></div>
+        <div class="card"><h3>Total Expenses</h3><p id="sTotalExpenses" style="color: var(--danger);">KSh 0</p></div>
+        <div class="card"><h3>Net Profit</h3><p id="sNetProfit" style="color: var(--primary);">KSh 0</p></div>
+        <div class="card"><h3>Low Stock</h3><p id="sLowStock" style="color: var(--danger);">0</p></div>
+      </div>
+
+      <h3 style="margin-bottom: 16px; color: var(--text-main); font-size: 1.25rem;">Recent Sales</h3>
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Date</th><th>Product</th><th>Qty</th><th>Total</th><th>Profit</th></tr></thead>
+          <tbody id="saleRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const shopId = urlParams.get('id');
+
+    if (!shopId) {
+      alert("No shop ID provided.");
+      window.location.href = "admin.html";
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) return (window.location.href = "index.html");
+      const shopSnap = await getDoc(doc(db, "shops", shopId));
+      if (shopSnap.exists()) document.getElementById("shopName").textContent = shopSnap.data().name;
+      else document.getElementById("shopName").textContent = "Shop Not Found";
+      await loadShopData();
+    });
+
+    async function loadShopData() {
+      const [prodSnap, salesSnap, expSnap] = await Promise.all([
+        getDocs(collection(db, `shops/${shopId}/products`)),
+        getDocs(collection(db, `shops/${shopId}/sales`)),
+        getDocs(collection(db, `shops/${shopId}/expenses`))
+      ]);
+
+      let lowStock = 0;
+      prodSnap.forEach(p => {
+        const d = p.data();
+        if ((d.stock ?? 0) <= (d.lowStockThreshold ?? 5)) lowStock++;
+      });
+
+      let totalSales = 0, grossProfit = 0, totalExpenses = 0;
+      const salesData = [];
+      
+      salesSnap.forEach(s => {
+        const d = s.data();
+        salesData.push(d);
+        totalSales += d.total ?? 0;
+        grossProfit += d.profit ?? 0;
+      });
+
+      expSnap.forEach(e => { totalExpenses += e.data().amount ?? 0; });
+
+      const netProfit = grossProfit - totalExpenses;
+
+      document.getElementById("sTotalSales").textContent = `KSh ${totalSales.toLocaleString()}`;
+      document.getElementById("sTotalExpenses").textContent = `KSh ${totalExpenses.toLocaleString()}`;
+      document.getElementById("sNetProfit").textContent = `KSh ${netProfit.toLocaleString()}`;
+      document.getElementById("sLowStock").textContent = lowStock;
+
+      salesData.sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0));
+      const tbody = document.getElementById("saleRows");
+      tbody.innerHTML = salesData.length === 0 ? "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No sales yet.</td></tr>" : salesData.slice(0, 20).map(r => {
+        const ts = r.timestamp?.toDate ? r.timestamp.toDate() : new Date(r.timestamp);
+        return `<tr>
+          <td>${ts.toLocaleString()}</td>
+          <td style="font-weight: 500;">
+            ${r.imageUrl ? `<img src="${r.imageUrl}" style="width:30px; height:30px; margin-right:8px; border-radius:4px; object-fit:cover; vertical-align:middle;">` : ''}
+            ${r.productName}
+          </td>
+          <td>${r.quantity}</td>
+          <td>KSh ${r.total}</td>
+          <td style="color:${r.profit >= 0 ? 'var(--success)' : 'var(--danger)'}">KSh ${r.profit}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

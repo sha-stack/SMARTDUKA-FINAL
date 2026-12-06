@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Products</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .product-img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; vertical-align: middle; margin-right: 12px; border: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html" class="active">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Products</h2>
+          <p>Manage your inventory, pricing, and images.</p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <input id="pName" placeholder="Product name">
+        <input id="pPrice" type="number" placeholder="Selling price">
+        <input id="pCost" type="number" placeholder="Cost price">
+        <input id="pStock" type="number" placeholder="Stock">
+        <input id="pThreshold" type="number" placeholder="Low stock threshold" value="5">
+        
+        <div style="flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 4px;">
+          <label style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;">Product Image (Max 800KB)</label>
+          <input id="pImage" type="file" accept="image/*" style="padding: 8px; background: white; border-radius: 8px; border: 1px solid #ddd;">
+        </div>
+
+        <button class="btn" id="addBtn" style="flex: 0 0 auto; height: 42px;">Add Product</button>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Product</th><th>Price</th><th>Cost</th><th>Stock</th><th>Threshold</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="productRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, addDoc, updateDoc, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      shopId = data.shopId;
+      await render();
+    });
+
+    function getBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = error => reject(error);
+      });
+    }
+
+    async function render() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/products`));
+      const tbody = document.getElementById("productRows");
+      tbody.innerHTML = "";
+      
+      if (snap.empty) {
+        tbody.innerHTML = "<tr><td colspan='6' style='text-align:center; color:var(--text-muted);'>No products added yet.</td></tr>";
+        return;
+      }
+
+      snap.forEach(docSnap => {
+        const d = docSnap.data();
+        const isLow = d.stock <= (d.lowStockThreshold ?? 5);
+        
+        const imgHTML = d.imageUrl 
+          ? `<img src="${d.imageUrl}" class="product-img" alt="img">` 
+          : `<div class="product-img" style="background:#f1f5f9; display:inline-block;"></div>`;
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td style="font-weight: 500; display: flex; align-items: center;">
+            ${imgHTML} ${d.name}
+          </td>
+          <td>KSh ${d.price}</td>
+          <td>KSh ${d.cost}</td>
+          <td style="color:${isLow ? 'var(--danger)' : 'inherit'}; font-weight:${isLow ? '700' : '500'}">${d.stock}</td>
+          <td>${d.lowStockThreshold ?? 5}</td>
+          <td>
+            <button class="btn btn-sm edit" data-id="${docSnap.id}">Edit</button>
+            <button class="btn btn-sm btn-danger del" data-id="${docSnap.id}">Delete</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll(".del").forEach(b => b.addEventListener("click", () => removeProduct(b.dataset.id)));
+      tbody.querySelectorAll(".edit").forEach(b => b.addEventListener("click", () => editProduct(b.dataset.id)));
+    }
+
+    document.getElementById("addBtn").addEventListener("click", async () => {
+      const name = document.getElementById("pName").value.trim();
+      const price = Number(document.getElementById("pPrice").value);
+      const cost = Number(document.getElementById("pCost").value);
+      const stock = Number(document.getElementById("pStock").value);
+      const threshold = Number(document.getElementById("pThreshold").value) || 5;
+      const file = document.getElementById("pImage").files[0];
+
+      if (!name || isNaN(price) || isNaN(cost) || isNaN(stock)) return alert("Please fill all text fields");
+      
+      const btn = document.getElementById("addBtn");
+      btn.textContent = "Saving...";
+
+      try {
+        let imageUrl = "";
+        if (file) {
+          if (file.size > 800000) {
+            alert("Image is too large! Please choose an image under 800KB.");
+            btn.textContent = "Add Product";
+            return;
+          }
+          imageUrl = await getBase64(file);
+        }
+
+        await addDoc(collection(db, `shops/${shopId}/products`), { 
+          name, price, cost, stock, lowStockThreshold: threshold, imageUrl, createdAt: new Date() 
+        });
+        
+        ["pName","pPrice","pCost","pStock","pImage"].forEach(id => document.getElementById(id).value = "");
+        await render();
+      } catch (err) {
+        alert("Error adding product: " + err.message);
+      } finally {
+        btn.textContent = "Add Product"; 
+      }
+    });
+
+    async function removeProduct(id) {
+      if (!confirm("Delete this product?")) return;
+      await deleteDoc(doc(db, `shops/${shopId}/products/${id}`));
+      await render();
+    }
+
+    async function editProduct(id) {
+      const ref = doc(db, `shops/${shopId}/products/${id}`);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const d = snap.data();
+      
+      const name = prompt("Product name:", d.name); if (name === null) return;
+      const price = prompt("Selling price:", d.price); if (price === null) return;
+      const cost = prompt("Cost price:", d.cost); if (cost === null) return;
+      const stock = prompt("Stock:", d.stock); if (stock === null) return;
+      const threshold = prompt("Low stock threshold:", d.lowStockThreshold ?? 5); if (threshold === null) return;
+      
+      await updateDoc(ref, { name, price: Number(price), cost: Number(cost), stock: Number(stock), lowStockThreshold: Number(threshold) });
+      await render();
+    }
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Dashboard</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html" class="active">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2 id="shopName">Loading...</h2>
+          <p>Overview of your shop's performance today.</p>
+        </div>
+      </div>
+      
+      <div id="alertBanner"></div>
+
+      <div class="overview">
+        <div class="card"><h3>Today's Sales</h3><p id="todaySales">KSh 0</p></div>
+        <div class="card"><h3>Today's Net Profit</h3><p id="todayProfit" style="color: var(--primary);">KSh 0</p></div>
+        <div class="card"><h3>Today's Expenses</h3><p id="todayExpenses" style="color: var(--danger);">KSh 0</p></div>
+        <div class="card"><h3>Total Products</h3><p id="totalProducts">0</p></div>
+        <div class="card"><h3>Low Stock Alerts</h3><p id="lowStockCount" style="color: var(--danger);">0</p></div>
+      </div>
+
+      <div class="card" style="padding: 32px;">
+        <h3>Sales Over The Last 7 Days</h3>
+        <canvas id="salesChart" style="max-height: 320px; width: 100%; margin-top: 20px;"></canvas>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+    let myChart = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      try {
+        const q = query(collection(db, "users"), where("email", "==", user.email));
+        const querySnapshot = await getDocs(q);
+        if (querySnapshot.empty) return (window.location.href = "index.html");
+        const data = querySnapshot.docs[0].data();
+        if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "admin.html");
+        if (!data.shopId) {
+          document.getElementById("shopName").textContent = "Error: No Shop ID assigned";
+          return;
+        }
+        shopId = data.shopId; 
+        const shopSnap = await getDoc(doc(db, "shops", shopId));
+        document.getElementById("shopName").textContent = shopSnap.exists() ? shopSnap.data().name : "Shop Not Found";
+        await loadStats();
+      } catch (error) { console.error(error); }
+    });
+
+    async function loadStats() {
+      if (!shopId) return; 
+      
+      const [prodSnap, salesSnap, expSnap] = await Promise.all([
+        getDocs(collection(db, `shops/${shopId}/products`)),
+        getDocs(collection(db, `shops/${shopId}/sales`)),
+        getDocs(collection(db, `shops/${shopId}/expenses`))
+      ]);
+
+      let lowStockItems = [];
+      let totalProducts = 0;
+      prodSnap.forEach(p => {
+        totalProducts++;
+        const d = p.data();
+        if ((d.stock ?? 0) <= (d.lowStockThreshold ?? 5)) lowStockItems.push(d.name);
+      });
+
+      const today = new Date(); today.setHours(0,0,0,0);
+      let todaySales = 0, todayProfit = 0, todayExpenses = 0;
+      
+      const chartData = [0, 0, 0, 0, 0, 0, 0];
+      const chartLabels = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(); d.setDate(d.getDate() - i);
+        chartLabels.push(d.toLocaleDateString('en-US', { weekday: 'short' }));
+      }
+
+      salesSnap.forEach(s => {
+        const d = s.data();
+        const ts = d.timestamp?.toDate ? d.timestamp.toDate() : new Date(d.timestamp);
+        const amount = d.total ?? 0;
+        
+        if (ts >= today) {
+          todaySales += amount;
+          todayProfit += d.profit ?? 0;
+        }
+        const diffTime = Math.abs(today - new Date(ts.getFullYear(), ts.getMonth(), ts.getDate()));
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+        if (diffDays >= 0 && diffDays <= 6) chartData[6 - diffDays] += amount;
+      });
+
+      expSnap.forEach(e => {
+        const d = e.data();
+        const ts = d.timestamp?.toDate ? d.timestamp.toDate() : new Date(d.timestamp);
+        if (ts >= today) todayExpenses += d.amount ?? 0;
+      });
+
+      const netProfit = todayProfit - todayExpenses;
+
+      document.getElementById("todaySales").textContent = `KSh ${todaySales.toLocaleString()}`;
+      document.getElementById("todayProfit").textContent = `KSh ${netProfit.toLocaleString()}`;
+      document.getElementById("todayExpenses").textContent = `KSh ${todayExpenses.toLocaleString()}`;
+      document.getElementById("totalProducts").textContent = totalProducts;
+      document.getElementById("lowStockCount").textContent = lowStockItems.length;
+
+      const banner = document.getElementById("alertBanner");
+      if (lowStockItems.length > 0) {
+        banner.className = "alert-banner";
+        banner.innerHTML = `<strong>Low Stock Alert:</strong> The following items need restocking: <em>${lowStockItems.join(", ")}</em>`;
+      } else {
+        banner.textContent = ""; banner.className = "";
+      }
+
+      renderChart(chartLabels, chartData);
+    }
+
+    function renderChart(labels, data) {
+      const ctx = document.getElementById('salesChart').getContext('2d');
+      if (myChart) myChart.destroy();
+      myChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Sales (KSh)', data: data, borderColor: '#0f766e',
+            backgroundColor: 'rgba(15, 118, 110, 0.1)', borderWidth: 3,
+            pointBackgroundColor: '#0f766e', pointRadius: 4, pointHoverRadius: 6, tension: 0.4, fill: true
+          }]
+        },
+        options: {
+          responsive: true, plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, grid: { color: '#e2e8f0' } }, x: { grid: { display: false } } }
+        }
+      });
+    }
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

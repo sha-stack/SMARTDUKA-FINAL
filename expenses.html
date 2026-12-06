@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Expenses</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html" class="active">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Expenses</h2>
+          <p>Track money going out (rent, salaries, bills).</p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <input id="eName" placeholder="Expense Name (e.g., Rent, Salary)">
+        <input id="eAmount" type="number" placeholder="Amount (KSh)">
+        <input id="eDate" type="date" style="flex: 1; min-width: 150px;">
+        <button class="btn" id="addBtn" style="flex: 0 0 auto;">Add Expense</button>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Description</th><th>Amount</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="expenseRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, addDoc, deleteDoc, query, where, Timestamp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      shopId = data.shopId;
+      document.getElementById("eDate").valueAsDate = new Date();
+      await render();
+    });
+
+    async function render() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/expenses`));
+      const tbody = document.getElementById("expenseRows");
+      tbody.innerHTML = "";
+      
+      const expenses = [];
+      snap.forEach(docSnap => expenses.push({ id: docSnap.id, ...docSnap.data() }));
+      expenses.sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0));
+
+      if (expenses.length === 0) {
+        tbody.innerHTML = "<tr><td colspan='4' style='text-align:center; color:var(--text-muted);'>No expenses recorded yet.</td></tr>";
+        return;
+      }
+
+      expenses.forEach(e => {
+        const ts = e.timestamp?.toDate ? e.timestamp.toDate() : new Date(e.timestamp);
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${ts.toLocaleDateString()}</td>
+          <td style="font-weight: 500;">${e.name}</td>
+          <td style="color: var(--danger); font-weight: 600;">KSh ${e.amount.toLocaleString()}</td>
+          <td>
+            <button class="btn btn-sm btn-danger del" data-id="${e.id}">Delete</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll(".del").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Delete this expense?")) return;
+        await deleteDoc(doc(db, `shops/${shopId}/expenses/${b.dataset.id}`));
+        await render();
+      }));
+    }
+
+    document.getElementById("addBtn").addEventListener("click", async () => {
+      const name = document.getElementById("eName").value.trim();
+      const amount = Number(document.getElementById("eAmount").value);
+      const dateStr = document.getElementById("eDate").value;
+      
+      if (!name || isNaN(amount) || !dateStr) return alert("Fill all fields");
+      
+      const dateObj = new Date(dateStr);
+      await addDoc(collection(db, `shops/${shopId}/expenses`), { 
+        name, amount, timestamp: Timestamp.fromDate(dateObj)
+      });
+      
+      document.getElementById("eName").value = "";
+      document.getElementById("eAmount").value = "";
+      await render();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Discounts</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html" class="active">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Manage Discounts</h2>
+          <p>Create special offers for your customers.</p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <select id="dProduct" style="flex: 2;"></select>
+        <input id="dPercent" type="number" placeholder="Discount % (e.g. 10)" min="1" max="100" style="flex: 1;">
+        <button class="btn" id="addBtn" style="flex: 0 0 auto;">Apply Discount</button>
+      </div>
+
+      <h3 style="margin-bottom: 16px; color: var(--text-main); font-size: 1.25rem;">Active Discounts</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Product</th><th>Original Price</th><th>Discount</th><th>New Price</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="discountRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, updateDoc, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+    let products = [];
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      shopId = data.shopId;
+      await loadProducts();
+      await render();
+    });
+
+    async function loadProducts() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/products`));
+      products = [];
+      const sel = document.getElementById("dProduct");
+      sel.innerHTML = "";
+      snap.forEach(d => {
+        products.push({ id: d.id, ...d.data() });
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = d.data().name;
+        sel.appendChild(opt);
+      });
+    }
+
+    async function render() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/products`));
+      const tbody = document.getElementById("discountRows");
+      tbody.innerHTML = "";
+      
+      let hasDiscounts = false;
+
+      snap.forEach(docSnap => {
+        const d = docSnap.data();
+        if (d.discountPercent && d.discountPercent > 0) {
+          hasDiscounts = true;
+          const newPrice = d.price - (d.price * (d.discountPercent / 100));
+          
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td style="font-weight: 500;">${d.name}</td>
+            <td>KSh ${d.price}</td>
+            <td style="color: var(--primary); font-weight: 600;">${d.discountPercent}%</td>
+            <td style="font-weight: 600;">KSh ${newPrice.toFixed(2)}</td>
+            <td>
+              <button class="btn btn-sm btn-danger remove" data-id="${docSnap.id}">Remove</button>
+            </td>`;
+          tbody.appendChild(tr);
+        }
+      });
+
+      if (!hasDiscounts) {
+        tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No active discounts.</td></tr>";
+      }
+
+      tbody.querySelectorAll(".remove").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Remove this discount?")) return;
+        await updateDoc(doc(db, `shops/${shopId}/products/${b.dataset.id}`), { discountPercent: 0 });
+        await render();
+      }));
+    }
+
+    document.getElementById("addBtn").addEventListener("click", async () => {
+      const productId = document.getElementById("dProduct").value;
+      const percent = Number(document.getElementById("dPercent").value);
+      
+      if (!productId || isNaN(percent) || percent < 1 || percent > 100) {
+        return alert("Select a product and enter a valid discount (1-100%)");
+      }
+
+      await updateDoc(doc(db, `shops/${shopId}/products/${productId}`), { 
+        discountPercent: percent 
+      });
+      
+      document.getElementById("dPercent").value = "";
+      await render();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Sales</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .product-img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; vertical-align: middle; margin-right: 10px; border: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html" class="active">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Record Sale</h2>
+          <p>Process a new customer transaction.</p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <select id="saleProduct" style="flex: 3;"></select>
+        <input id="saleQty" type="number" placeholder="Quantity" min="1" value="1" style="flex: 1;">
+        <button class="btn" id="sellBtn" style="flex: 0 0 auto;">Record Sale</button>
+      </div>
+
+      <h3 style="margin-bottom: 16px; color: var(--text-main); font-size: 1.25rem;">Recent Sales</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Product</th><th>Qty</th><th>Total</th><th>Profit</th></tr>
+          </thead>
+          <tbody id="saleRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, addDoc, updateDoc, Timestamp, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+    let products = [];
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      
+      shopId = data.shopId;
+      await loadProducts();
+      await loadSales();
+    });
+
+    async function loadProducts() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/products`));
+      products = [];
+      const sel = document.getElementById("saleProduct");
+      sel.innerHTML = "";
+      snap.forEach(d => {
+        const data = d.data();
+        products.push({ id: d.id, ...data });
+        
+        let displayPrice = data.price;
+        if (data.discountPercent > 0) {
+          displayPrice = data.price - (data.price * (data.discountPercent / 100));
+        }
+
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = `${data.name} (stock ${data.stock}) - KSh ${displayPrice.toFixed(2)}`;
+        sel.appendChild(opt);
+      });
+    }
+
+    async function loadSales() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/sales`));
+      const rows = [];
+      snap.forEach(d => rows.push({ id: d.id, ...d.data() }));
+      
+      rows.sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0));
+      const tbody = document.getElementById("saleRows");
+      
+      if (rows.length === 0) {
+        tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No sales recorded yet.</td></tr>";
+        return;
+      }
+
+      tbody.innerHTML = rows.slice(0, 20).map(r => {
+        const ts = r.timestamp?.toDate ? r.timestamp.toDate() : new Date(r.timestamp);
+        return `<tr>
+          <td>${ts.toLocaleString()}</td>
+          <td style="font-weight: 500; display: flex; align-items: center;">
+            ${r.imageUrl ? `<img src="${r.imageUrl}" class="product-img" alt="img">` : ''}
+            ${r.productName}
+          </td>
+          <td>${r.quantity}</td>
+          <td>KSh ${r.total}</td>
+          <td style="color:${r.profit >= 0 ? 'var(--success)' : 'var(--danger)'}; font-weight: 500;">KSh ${r.profit}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    document.getElementById("sellBtn").addEventListener("click", async () => {
+      const productId = document.getElementById("saleProduct").value;
+      const qty = Number(document.getElementById("saleQty").value);
+      
+      if (!productId || qty < 1) return alert("Select product and valid quantity");
+      const product = products.find(p => p.id === productId);
+      if (!product) return alert("Product not found");
+      if (qty > product.stock) return alert(`Only ${product.stock} left in stock`);
+
+      const btn = document.getElementById("sellBtn");
+      btn.textContent = "Processing...";
+
+      try {
+        await updateDoc(doc(db, `shops/${shopId}/products/${productId}`), { 
+          stock: product.stock - qty 
+        });
+        
+        const discountPercent = product.discountPercent || 0;
+        const originalPrice = product.price;
+        const finalPrice = originalPrice - (originalPrice * (discountPercent / 100));
+        
+        const finalTotal = finalPrice * qty;
+        const normalProfit = (originalPrice - product.cost) * qty;
+        const profitLossFromDiscount = (originalPrice - finalPrice) * qty;
+        const finalProfit = normalProfit - profitLossFromDiscount;
+
+        await addDoc(collection(db, `shops/${shopId}/sales`), {
+          productId, 
+          productName: product.name, 
+          quantity: qty, 
+          total: finalTotal, 
+          profit: finalProfit, 
+          discount: discountPercent,
+          imageUrl: product.imageUrl || "",
+          timestamp: Timestamp.now()
+        });
+
+        const newStock = product.stock - qty;
+        if (newStock <= (product.lowStockThreshold ?? 5)) {
+          await addDoc(collection(db, `shops/${shopId}/alerts`), {
+            type: "low_stock", 
+            productName: product.name, 
+            remaining: newStock, 
+            isRead: false, 
+            createdAt: Timestamp.now()
+          });
+        }
+        
+        document.getElementById("saleQty").value = 1;
+        await loadProducts();
+        await loadSales();
+      } catch (err) {
+        alert("Error recording sale: " + err.message);
+      } finally {
+        btn.textContent = "Record Sale";
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

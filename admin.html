@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Super Admin</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .shop-card { cursor: pointer; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }
+    .shop-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); border-color: var(--primary); }
+    .view-link { color: var(--primary); font-weight: 600; font-size: 0.9rem; margin-top: 16px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="admin.html" class="active">All Shops</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>All Shops</h2>
+          <p>Monitor the performance of all your registered locations.</p>
+        </div>
+      </div>
+
+      <div id="shopList" class="overview">
+        <p>Loading shops...</p>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) return (window.location.href = "index.html");
+      try {
+        const q = query(collection(db, "users"), where("email", "==", user.email));
+        const querySnapshot = await getDocs(q);
+        if (querySnapshot.empty) return (window.location.href = "index.html");
+        const data = querySnapshot.docs[0].data();
+        if (data.role !== "super_admin" && data.role !== "super-admin") return (window.location.href = "dashboard.html");
+        await loadShops();
+      } catch (error) {
+        document.getElementById("shopList").innerHTML = `<p style="color:red">Error: ${error.message}</p>`;
+      }
+    });
+
+    async function loadShops() {
+      const list = document.getElementById("shopList");
+      list.innerHTML = "<p>Loading shops...</p>";
+
+      try {
+        const shopsSnap = await getDocs(collection(db, "shops"));
+        list.innerHTML = ""; 
+
+        if (shopsSnap.empty) {
+          list.innerHTML = "<p>No shops registered yet.</p>";
+          return;
+        }
+
+        for (const shopDoc of shopsSnap.docs) {
+          const shop = shopDoc.data();
+          
+          // Fetch products, sales, AND expenses for the dashboard
+          const [prodSnap, salesSnap, expSnap] = await Promise.all([
+            getDocs(collection(db, `shops/${shopDoc.id}/products`)),
+            getDocs(collection(db, `shops/${shopDoc.id}/sales`)),
+            getDocs(collection(db, `shops/${shopDoc.id}/expenses`))
+          ]);
+
+          let totalSales = 0, grossProfit = 0, totalExpenses = 0, lowStock = 0;
+          
+          salesSnap.forEach(d => { 
+            totalSales += d.data().total ?? 0; 
+            grossProfit += d.data().profit ?? 0; 
+          });
+          
+          expSnap.forEach(d => { 
+            totalExpenses += d.data().amount ?? 0; 
+          });
+          
+          prodSnap.forEach(p => { 
+            if ((p.data().stock ?? 0) <= (p.data().lowStockThreshold ?? 5)) lowStock++; 
+          });
+
+          // Calculate true Net Profit
+          const netProfit = grossProfit - totalExpenses;
+          const status = netProfit > 0 ? "Profitable" : netProfit < 0 ? "Loss" : "No sales";
+          const statusColor = netProfit > 0 ? "var(--success)" : netProfit < 0 ? "var(--danger)" : "var(--text-muted)";
+          
+          const div = document.createElement("div");
+          div.className = "card shop-card";
+          div.onclick = () => { window.location.href = `shop-details.html?id=${shopDoc.id}`; };
+
+          div.innerHTML = `
+            <h3 style="font-size: 1.25rem; color: var(--primary); margin-bottom: 4px;">${shop.name ?? shopDoc.id}</h3>
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 16px;">ID: ${shopDoc.id}</p>
+            
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--text-muted); font-size: 0.9rem;">Total Sales</span>
+              <strong style="font-size: 1rem;">KSh ${totalSales.toLocaleString()}</strong>
+            </div>
+            
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--text-muted); font-size: 0.9rem;">Expenses</span>
+              <strong style="font-size: 1rem; color: var(--danger);">KSh ${totalExpenses.toLocaleString()}</strong>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--text-muted); font-size: 0.9rem;">Net Profit</span>
+              <strong style="font-size: 1rem; color: ${statusColor}">KSh ${netProfit.toLocaleString()}</strong>
+            </div>
+            
+            <div style="display: flex; justify-content: space-between; margin-bottom: 16px;">
+              <span style="color: var(--text-muted); font-size: 0.9rem;">Inventory</span>
+              <span style="font-size: 0.9rem;">${prodSnap.size} items (${lowStock} low)</span>
+            </div>
+            
+            <span class="view-link">View Shop Details &rarr;</span>
+          `;
+          list.appendChild(div);
+        }
+      } catch (error) {
+        list.innerHTML = `<p style="color:red">Error loading shops: ${error.message}</p>`;
+      }
+    }
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

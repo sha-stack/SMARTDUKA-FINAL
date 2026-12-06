@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Reports</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    @media print {
+      body * { visibility: hidden; }
+      #printSection, #printSection * { visibility: visible; }
+      #printSection { position: absolute; left: 0; top: 0; width: 100%; padding: 20px; font-family: monospace; }
+      .btn, .sidebar, .page-header, .overview, .form-row, .table-container { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="reports.html" class="active">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Reports</h2>
+          <p>Analyze your sales and print summaries.</p>
+        </div>
+      </div>
+
+      <div class="form-row" style="align-items: center; background: transparent; border: none; padding: 0; box-shadow: none;">
+        <label for="timeFilter" style="font-weight: 500; color: var(--text-main);">Select Period:</label>
+        <select id="timeFilter" style="max-width: 200px;">
+          <option value="today">Today</option>
+          <option value="week">This Week</option>
+          <option value="month">This Month</option>
+          <option value="year">This Year</option>
+        </select>
+      </div>
+
+      <div class="overview">
+        <div class="card"><h3>Total Sales</h3><p id="rTotalSales">KSh 0</p></div>
+        <div class="card"><h3>Total Profit</h3><p id="rTotalProfit">KSh 0</p></div>
+        <div class="card"><h3>Transactions</h3><p id="rCount">0</p></div>
+      </div>
+      
+      <div style="margin-bottom: 24px; display: flex; gap: 12px;">
+        <button class="btn" id="printReportBtn">Print Full Report</button>
+        <button class="btn" id="exportBtn" style="background: var(--text-main);">Export to CSV</button>
+      </div>
+
+      <h3 style="margin-bottom: 16px; color: var(--text-main); font-size: 1.25rem;">Transaction History</h3>
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Date</th><th>Product</th><th>Qty</th><th>Total</th><th>Profit</th></tr></thead>
+          <tbody id="reportRows"></tbody>
+        </table>
+      </div>
+
+      <div id="printSection" style="display: none;">
+        <h2 style="text-align: center;">SMARTDUKA SALES REPORT</h2>
+        <p style="text-align: center;">Period: <span id="pPeriod"></span></p>
+        <p style="text-align: center;">-------------------------</p>
+        <table style="width: 100%; text-align: left; border-collapse: collapse; margin-top: 20px;">
+          <thead>
+            <tr><th style="border-bottom: 1px solid #000;">Date</th><th style="border-bottom: 1px solid #000;">Item</th><th style="border-bottom: 1px solid #000;">Qty</th><th style="border-bottom: 1px solid #000;">Total</th></tr>
+          </thead>
+          <tbody id="printRows"></tbody>
+        </table>
+        <h3 style="margin-top: 20px;">Total Sales: <span id="pTotalSales"></span></h3>
+        <h3>Total Profit: <span id="pTotalProfit"></span></h3>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+    let allSales = [];
+    let currentFilteredSales = [];
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      const q = query(collection(db, "users"), where("email", "==", user.email));
+      const querySnapshot = await getDocs(q);
+      if (querySnapshot.empty) return (window.location.href = "index.html");
+      const data = querySnapshot.docs[0].data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      
+      shopId = data.shopId;
+      const salesSnap = await getDocs(collection(db, `shops/${shopId}/sales`));
+      allSales = [];
+      salesSnap.forEach(d => allSales.push(d.data()));
+      allSales.sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0));
+      filterData(); 
+    });
+
+    document.getElementById("timeFilter").addEventListener("change", (e) => filterData(e.target.value));
+
+    function filterData(filterType = "today") {
+      const now = new Date();
+      let periodLabel = "";
+
+      if (filterType === "today") {
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        currentFilteredSales = allSales.filter(s => {
+          const d = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+          return d >= todayStart;
+        });
+        periodLabel = "Today (" + now.toLocaleDateString() + ")";
+      } else if (filterType === "week") {
+        const weekStart = new Date(now);
+        weekStart.setDate(now.getDate() - now.getDay());
+        weekStart.setHours(0,0,0,0);
+        currentFilteredSales = allSales.filter(s => {
+          const d = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+          return d >= weekStart;
+        });
+        periodLabel = "This Week (Since " + weekStart.toLocaleDateString() + ")";
+      } else if (filterType === "month") {
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        currentFilteredSales = allSales.filter(s => {
+          const d = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+          return d >= monthStart;
+        });
+        periodLabel = now.toLocaleString('default', { month: 'long', year: 'numeric' });
+      } else if (filterType === "year") {
+        const yearStart = new Date(now.getFullYear(), 0, 1);
+        currentFilteredSales = allSales.filter(s => {
+          const d = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+          return d >= yearStart;
+        });
+        periodLabel = "Year " + now.getFullYear();
+      }
+      renderTable(currentFilteredSales, periodLabel);
+    }
+
+    function renderTable(sales, periodLabel) {
+      let totalSales = 0, totalProfit = 0;
+      
+      const rowsHTML = sales.map(s => {
+        totalSales += s.total ?? 0;
+        totalProfit += s.profit ?? 0;
+        const ts = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+        return `<tr>
+          <td>${ts.toLocaleString()}</td>
+          <td style="font-weight: 500;">${s.productName}</td>
+          <td>${s.quantity}</td>
+          <td>KSh ${s.total}</td>
+          <td style="color:${s.profit >= 0 ? 'var(--success)' : 'var(--danger)'}">KSh ${s.profit}</td>
+        </tr>`;
+      }).join("");
+
+      document.getElementById("rTotalSales").textContent = `KSh ${totalSales.toLocaleString()}`;
+      document.getElementById("rTotalProfit").textContent = `KSh ${totalProfit.toLocaleString()}`;
+      document.getElementById("rCount").textContent = sales.length;
+      
+      const tbody = document.getElementById("reportRows");
+      tbody.innerHTML = sales.length === 0 ? "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No sales found for this period.</td></tr>" : rowsHTML;
+
+      document.getElementById("pPeriod").textContent = periodLabel;
+      document.getElementById("pTotalSales").textContent = `KSh ${totalSales.toLocaleString()}`;
+      document.getElementById("pTotalProfit").textContent = `KSh ${totalProfit.toLocaleString()}`;
+      
+      document.getElementById("printRows").innerHTML = sales.map(s => {
+        const ts = s.timestamp?.toDate ? s.timestamp.toDate() : new Date(s.timestamp);
+        return `<tr>
+          <td style="padding: 5px 0;">${ts.toLocaleDateString()}</td>
+          <td style="padding: 5px 0;">${s.productName}</td>
+          <td style="padding: 5px 0;">${s.quantity}</td>
+          <td style="padding: 5px 0;">KSh ${s.total}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    document.getElementById("printReportBtn").addEventListener("click", () => {
+      const printSection = document.getElementById("printSection");
+      printSection.style.display = "block";
+      window.print();
+      printSection.style.display = "none";
+    });
+
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      if (!currentFilteredSales.length) return alert("No sales to export for this period");
+      const header = "product,quantity,total,profit,timestamp\n";
+      const rows = currentFilteredSales.map(s => {
+        const ts = s.timestamp?.toDate ? s.timestamp.toDate().toISOString() : s.timestamp;
+        return `${s.productName},${s.quantity},${s.total},${s.profit},${ts}`;
+      }).join("\n");
+      const blob = new Blob([header + rows], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `smartduka-report.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>
