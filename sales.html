@@ -15,6 +15,7 @@
       <a href="dashboard.html">Dashboard</a>
       <a href="products.html">Products</a>
       <a href="sales.html" class="active">Sales</a>
+      <a href="debts.html">Debts (Deni)</a>
       <a href="discounts.html">Discounts</a>
       <a href="expenses.html">Expenses</a>
       <a href="suppliers.html">Suppliers</a>
@@ -35,6 +36,7 @@
         <select id="saleProduct" style="flex: 3;"></select>
         <input id="saleQty" type="number" placeholder="Quantity" min="1" value="1" style="flex: 1;">
         <button class="btn" id="sellBtn" style="flex: 0 0 auto;">Record Sale</button>
+        <button class="btn" id="deniBtn" style="flex: 0 0 auto; background: #f59e0b;">Record as Deni</button>
       </div>
 
       <h3 style="margin-bottom: 16px; color: var(--text-main); font-size: 1.25rem;">Recent Sales</h3>
@@ -179,6 +181,63 @@
 
     document.getElementById("logoutBtn").addEventListener("click", async () => {
       await signOut(auth); window.location.href = "index.html";
+    });
+        // NEW: Handle recording a sale as a Debt (Deni)
+    document.getElementById("deniBtn").addEventListener("click", async () => {
+      const productId = document.getElementById("saleProduct").value;
+      const qty = Number(document.getElementById("saleQty").value);
+      
+      if (!productId || qty < 1) return alert("Select product and valid quantity");
+      const product = products.find(p => p.id === productId);
+      if (!product) return alert("Product not found");
+      if (qty > product.stock) return alert(`Only ${product.stock} left in stock`);
+
+      const customerName = prompt("Enter the customer's name for the Deni:");
+      if (!customerName) return; // Cancel if they don't enter a name
+
+      const btn = document.getElementById("deniBtn");
+      btn.textContent = "Processing...";
+
+      try {
+        // 1. Deduct stock
+        await updateDoc(doc(db, `shops/${shopId}/products/${productId}`), { 
+          stock: product.stock - qty 
+        });
+        
+        // 2. Calculate totals (No discount for deni usually, but you can add it if you want)
+        const finalTotal = product.price * qty;
+
+        // 3. Record the sale (so it shows in reports, but profit will be accounted for later)
+        await addDoc(collection(db, `shops/${shopId}/sales`), {
+          productId, 
+          productName: product.name, 
+          quantity: qty, 
+          total: 0, // We set total to 0 because they haven't paid yet
+          profit: 0, // We set profit to 0 until they pay
+          discount: 0,
+          imageUrl: product.imageUrl || "",
+          isDeni: true, // Flag it as a debt
+          timestamp: Timestamp.now()
+        });
+
+        // 4. Add to the Debts collection
+        await addDoc(collection(db, `shops/${shopId}/debts`), { 
+          customerName: customerName, 
+          customerPhone: "", 
+          amount: finalTotal,
+          productName: product.name,
+          timestamp: Timestamp.now()
+        });
+        
+        document.getElementById("saleQty").value = 1;
+        await loadProducts();
+        await loadSales();
+        alert(`Recorded! ${customerName} owes KSh ${finalTotal}`);
+      } catch (err) {
+        alert("Error recording deni: " + err.message);
+      } finally {
+        btn.textContent = "Record as Deni";
+      }
     });
   </script>
 </body>

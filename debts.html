@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SMARTDUKA — Debts (Deni)</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">SMARTDUKA</div>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="products.html">Products</a>
+      <a href="sales.html">Sales</a>
+      <a href="discounts.html">Discounts</a>
+      <a href="expenses.html">Expenses</a>
+      <a href="suppliers.html">Suppliers</a>
+      <a href="debts.html" class="active">Debts (Deni)</a>
+      <a href="reports.html">Reports</a>
+      <div class="spacer"></div>
+      <button id="logoutBtn">Sign Out</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div>
+          <h2>Customer Debts (Deni)</h2>
+          <p>Track money owed to your shop.</p>
+        </div>
+      </div>
+
+      <!-- Add Debt Form -->
+      <div class="form-row">
+        <input id="dName" placeholder="Customer Name">
+        <input id="dPhone" placeholder="Phone Number (Optional)">
+        <input id="dAmount" type="number" placeholder="Amount Owed (KSh)">
+        <button class="btn" id="addBtn" style="flex: 0 0 auto;">Add Debt</button>
+      </div>
+
+      <!-- Debts Table -->
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Customer</th><th>Phone</th><th>Amount</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="debtRows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc, collection, getDocs, addDoc, deleteDoc, query, where, Timestamp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    let shopId = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { setTimeout(() => { if (!auth.currentUser) window.location.href = "index.html"; }, 1000); return; }
+      
+      // Note: Make sure your Document IDs match the Auth UIDs for the new security rules to work!
+      const userSnap = await getDoc(doc(db, "users", user.uid));
+      
+      if (!userSnap.exists()) return (window.location.href = "index.html");
+      
+      const data = userSnap.data();
+      if (data.role === "super_admin" || data.role === "super-admin") return (window.location.href = "index.html");
+      
+      shopId = data.shopId;
+      await render();
+    });
+
+    async function render() {
+      const snap = await getDocs(collection(db, `shops/${shopId}/debts`));
+      const tbody = document.getElementById("debtRows");
+      tbody.innerHTML = "";
+      
+      const debts = [];
+      snap.forEach(docSnap => debts.push({ id: docSnap.id, ...docSnap.data() }));
+      
+      // Sort by newest first
+      debts.sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0));
+
+      if (debts.length === 0) {
+        tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; color:var(--text-muted);'>No debts recorded. Everyone is paid up!</td></tr>";
+        return;
+      }
+
+      debts.forEach(d => {
+        const ts = d.timestamp?.toDate ? d.timestamp.toDate() : new Date(d.timestamp);
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${ts.toLocaleDateString()}</td>
+          <td style="font-weight: 500;">${d.customerName}</td>
+          <td>${d.customerPhone || '-'}</td>
+          <td style="color: var(--danger); font-weight: 600;">KSh ${d.amount.toLocaleString()}</td>
+          <td>
+            <button class="btn btn-sm remove" data-id="${d.id}" style="background: var(--success);">Mark as Paid</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+
+      // When a customer pays, we just delete the debt record
+      tbody.querySelectorAll(".remove").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Has this customer paid? This will remove the debt.")) return;
+        await deleteDoc(doc(db, `shops/${shopId}/debts/${b.dataset.id}`));
+        await render();
+      }));
+    }
+
+    document.getElementById("addBtn").addEventListener("click", async () => {
+      const name = document.getElementById("dName").value.trim();
+      const phone = document.getElementById("dPhone").value.trim();
+      const amount = Number(document.getElementById("dAmount").value);
+      
+      if (!name || isNaN(amount) || amount <= 0) return alert("Please enter a valid customer name and amount.");
+      
+      await addDoc(collection(db, `shops/${shopId}/debts`), { 
+        customerName: name, 
+        customerPhone: phone, 
+        amount: amount,
+        timestamp: Timestamp.now()
+      });
+      
+      // Clear form
+      document.getElementById("dName").value = "";
+      document.getElementById("dPhone").value = "";
+      document.getElementById("dAmount").value = "";
+      
+      await render();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await signOut(auth); window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>
